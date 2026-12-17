@@ -826,13 +826,24 @@ export interface QuizLiveSession {
   completedAt?: string | null;
 }
 
+export type AudioFlowStage =
+  | 'on_enter'
+  | 'on_keyword'
+  | 'after_plan_view'
+  | 'on_pix_generated'
+  | 'after_payment';
+
 export interface WhatsAppAudioPreset {
   id: string;
   title: string;
   durationSec: number;
   audioUrl?: string;
   transcript: string;
+  triggerStage?: AudioFlowStage;
   triggerKeywords?: string[];
+  delayMs?: number;
+  nextMessageText?: string;
+  sendPlansAfter?: boolean;
 }
 
 export interface WhatsAppMessageTemplate {

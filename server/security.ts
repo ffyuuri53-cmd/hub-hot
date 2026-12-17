@@ -116,3 +116,25 @@ export function verifySession(cookieValue: string | undefined): boolean {
   const age = Date.now() - Number(issuedAt);
   return Number.isFinite(age) && age >= 0 && age < 30 * 24 * 60 * 60 * 1000;
 }
+
+/** Gera token criptografado HMAC-SHA256 vinculado ao slug + sessionId de cada lead. */
+export function signLeadSession(slug: string, sessionId: string): string {
+  const issuedAt = Date.now().toString();
+  const payload = `${slug.toLowerCase()}:${sessionId}:${issuedAt}`;
+  return `${issuedAt}.${sign(payload)}`;
+}
+
+/** Valida token HMAC-SHA256 da sessão do lead (blindagem anti-adulteração). */
+export function verifyLeadSession(
+  token: string | undefined,
+  slug: string,
+  sessionId: string
+): boolean {
+  if (!token || !slug || !sessionId) return false;
+  const [issuedAt, signature] = token.split('.');
+  if (!issuedAt || !signature) return false;
+  const age = Date.now() - Number(issuedAt);
+  if (!Number.isFinite(age) || age < 0 || age > 7 * 24 * 60 * 60 * 1000) return false;
+  const payload = `${slug.toLowerCase()}:${sessionId}:${issuedAt}`;
+  return safeEqual(signature, sign(payload));
+}

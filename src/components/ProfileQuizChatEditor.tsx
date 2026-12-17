@@ -4,16 +4,19 @@ import {
   ArrowUp,
   CheckCircle2,
   Flame,
+  Loader2,
   MessageCircle,
   Mic,
   Plus,
   Sparkles,
   Trash2,
+  Upload,
   Volume2,
   Zap,
 } from 'lucide-react';
 import type {
   AppState,
+  AudioFlowStage,
   ModelQuizConfig,
   ProfileExtraAction,
   QuizQuestion,
@@ -21,6 +24,7 @@ import type {
   WhatsAppChatConfig,
   WhatsAppMessageTemplate,
 } from '@shared/types';
+import { api } from '../lib/api';
 
 export function createDefaultExtraAction(): ProfileExtraAction {
   return {
@@ -238,6 +242,31 @@ export function ProfileQuizChatEditor({
   onChangeWhatsappChat,
 }: ProfileQuizChatEditorProps) {
   const [subTab, setSubTab] = useState<'action' | 'quiz' | 'whatsapp'>('action');
+  const [uploadingAudioIdx, setUploadingAudioIdx] = useState<number | null>(null);
+
+  const handleUploadAudio = async (idx: number, file: File) => {
+    setUploadingAudioIdx(idx);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Falha ao ler arquivo de áudio.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.uploadMedia({
+        filename: file.name,
+        dataUrl,
+        mediaType: 'audio',
+      });
+      const next = [...whatsappChat.audioPresets];
+      next[idx] = { ...next[idx], audioUrl: res.dataUrl || res.url };
+      onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
+    } catch {
+      // Silencioso; usuário pode colar URL manualmente
+    } finally {
+      setUploadingAudioIdx(null);
+    }
+  };
 
   const addQuestion = () => {
     const idx = quiz.questions.length + 1;
@@ -695,7 +724,7 @@ export function ProfileQuizChatEditor({
             </div>
             {whatsappChat.audioPresets.map((aud, idx) => (
               <div key={aud.id} className="space-y-2 rounded-lg border border-[#1d2534] bg-[#0b0f16] p-2.5">
-                <div className="grid grid-cols-[1fr_80px_1fr_28px] items-center gap-2">
+                <div className="grid grid-cols-[1fr_72px_1fr_auto_28px] items-center gap-2">
                   <input
                     className="input py-1 text-xs"
                     value={aud.title}
@@ -722,13 +751,30 @@ export function ProfileQuizChatEditor({
                   <input
                     className="input py-1 text-xs"
                     value={aud.audioUrl || ''}
-                    placeholder="URL MP3/OGG (opcional: usa voz real se vazio)"
+                    placeholder="URL MP3/OGG ou anexe ao lado →"
                     onChange={(e) => {
                       const next = [...whatsappChat.audioPresets];
                       next[idx] = { ...next[idx], audioUrl: e.target.value };
                       onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
                     }}
                   />
+                  <label className="btn-secondary cursor-pointer px-2 py-1 text-[10px]" title="Anexar arquivo de áudio (MP3, OGG, WAV, M4A)">
+                    {uploadingAudioIdx === idx ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Upload className="h-3 w-3" />
+                    )}
+                    <span>Anexar</span>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void handleUploadAudio(idx, file);
+                      }}
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={() =>
@@ -742,16 +788,77 @@ export function ProfileQuizChatEditor({
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <input
-                  className="input py-1 text-xs"
-                  value={aud.transcript}
-                  placeholder="Fala / transcrição do áudio (reproduzida ao lead)"
-                  onChange={(e) => {
-                    const next = [...whatsappChat.audioPresets];
-                    next[idx] = { ...next[idx], transcript: e.target.value };
-                    onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
-                  }}
-                />
+
+                {/* Fluxo Inteligente do Áudio */}
+                <div className="grid gap-2 sm:grid-cols-[170px_1fr_auto]">
+                  <select
+                    className="input py-1 text-xs"
+                    value={aud.triggerStage || 'on_enter'}
+                    onChange={(e) => {
+                      const next = [...whatsappChat.audioPresets];
+                      next[idx] = { ...next[idx], triggerStage: e.target.value as AudioFlowStage };
+                      onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
+                    }}
+                  >
+                    <option value="on_enter">Ao entrar no WhatsApp</option>
+                    <option value="on_keyword">Por palavra-chave</option>
+                    <option value="after_plan_view">Ao pedir planos/preço</option>
+                    <option value="on_pix_generated">Ao gerar PIX</option>
+                    <option value="after_payment">Após pagamento aprovado</option>
+                  </select>
+                  <input
+                    className="input py-1 text-xs"
+                    value={(aud.triggerKeywords || []).join(', ')}
+                    placeholder="Palavras-chave (ex: oi, audio, foto)"
+                    onChange={(e) => {
+                      const next = [...whatsappChat.audioPresets];
+                      next[idx] = {
+                        ...next[idx],
+                        triggerKeywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                      };
+                      onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
+                    }}
+                  />
+                  <label className="flex items-center gap-1 text-[10px] text-[#9aa6ba]">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(aud.sendPlansAfter)}
+                      onChange={(e) => {
+                        const next = [...whatsappChat.audioPresets];
+                        next[idx] = { ...next[idx], sendPlansAfter: e.target.checked };
+                        onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
+                      }}
+                    />
+                    Enviar planos após áudio
+                  </label>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    className="input py-1 text-xs"
+                    value={aud.transcript}
+                    placeholder="Fala / transcrição do áudio"
+                    onChange={(e) => {
+                      const next = [...whatsappChat.audioPresets];
+                      next[idx] = { ...next[idx], transcript: e.target.value };
+                      onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
+                    }}
+                  />
+                  <input
+                    className="input py-1 text-xs"
+                    value={aud.nextMessageText || ''}
+                    placeholder="Mensagem seguinte após áudio (opcional)"
+                    onChange={(e) => {
+                      const next = [...whatsappChat.audioPresets];
+                      next[idx] = { ...next[idx], nextMessageText: e.target.value };
+                      onChangeWhatsappChat({ ...whatsappChat, audioPresets: next });
+                    }}
+                  />
+                </div>
+
+                {aud.audioUrl && (
+                  <audio controls src={aud.audioUrl} className="h-8 w-full" />
+                )}
               </div>
             ))}
           </div>

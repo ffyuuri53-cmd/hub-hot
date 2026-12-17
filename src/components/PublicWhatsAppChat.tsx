@@ -30,6 +30,8 @@ interface PublicWhatsAppChatProps {
   plans: Product[];
   upsell?: UpsellOffer | null;
   sessionId: string;
+  leadToken?: string;
+  previewMode?: boolean;
   onBack: () => void;
 }
 
@@ -57,6 +59,8 @@ export function PublicWhatsAppChat({
   plans,
   upsell,
   sessionId,
+  leadToken,
+  previewMode = false,
   onBack,
 }: PublicWhatsAppChatProps) {
   const cfg = profile.whatsappChat;
@@ -83,6 +87,8 @@ export function PublicWhatsAppChat({
   const [checkingPurchaseId, setCheckingPurchaseId] = useState<string | null>(null);
   const [generatingPlanId, setGeneratingPlanId] = useState<string | null>(null);
   const [unlockedVip, setUnlockedVip] = useState(false);
+  const [pendingPurchaseId, setPendingPurchaseId] = useState<string | null>(null);
+  const [vipInviteLink, setVipInviteLink] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -93,14 +99,17 @@ export function PublicWhatsAppChat({
 
   // Mensagem inicial automática com digitação real
   useEffect(() => {
-    void api
-      .trackQuizProgress(profile.slug, {
-        sessionId,
-        currentStep: Math.max(1, profile.quiz?.questions?.length || 1),
-        totalSteps: Math.max(1, profile.quiz?.questions?.length || 1),
-        status: 'no_chat',
-      })
-      .catch(() => undefined);
+    if (!previewMode) {
+      void api
+        .trackQuizProgress(profile.slug, {
+          sessionId,
+          leadToken,
+          currentStep: Math.max(1, profile.quiz?.questions?.length || 1),
+          totalSteps: Math.max(1, profile.quiz?.questions?.length || 1),
+          status: 'no_chat',
+        })
+        .catch(() => undefined);
+    }
 
     const welcomes = cfg?.welcomeMessages?.length
       ? cfg.welcomeMessages
@@ -109,7 +118,8 @@ export function PublicWhatsAppChat({
           `Tô online agora só pra você... Pode me mandar mensagem ou escolher um plano abaixo para desbloquear nosso chat completo sem censura 🔥`,
         ];
 
-    const firstAudio = cfg?.audioPresets?.[0];
+    const firstAudio =
+      (cfg?.audioPresets || []).find((a) => a.triggerStage === 'on_enter') || cfg?.audioPresets?.[0];
     setIsTyping(true);
     const t1 = setTimeout(() => {
       setMessages([
@@ -184,8 +194,27 @@ export function PublicWhatsAppChat({
     setIsTyping(true);
 
     try {
+      if (previewMode) {
+        setTimeout(() => {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `prev_${Date.now()}`,
+              sender: 'model',
+              type: 'text',
+              text: `Adorei sua mensagem, amor! 😈🔥 (Modo Preview Admin) Escolha um plano abaixo para desbloquear tudo:`,
+              time: nowTime(),
+            },
+            ...(plans.length > 0 ? [{ id: `prev_pl_${Date.now()}`, sender: 'model' as const, type: 'plans' as const, time: nowTime() }] : []),
+          ]);
+          setIsTyping(false);
+        }, 700);
+        return;
+      }
+
       const res = await api.sendProfileChat(profile.slug, {
         sessionId,
+        leadToken,
         message: text,
         historyCount: messages.length,
       });
@@ -230,13 +259,29 @@ export function PublicWhatsAppChat({
     setIsTyping(true);
 
     try {
+      if (previewMode) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `prev_pix_${Date.now()}`,
+            sender: 'model',
+            type: 'text',
+            text: `💳 [Preview] Aqui seria gerado o PIX real pela Gateway Principal para o plano **${plan.name}** (${formatBRL(upsellOverridePrice || plan.priceCents)}).`,
+            time: nowTime(),
+          },
+        ]);
+        return;
+      }
+
       const charge = await api.createProfileCharge(profile.slug, {
         productId: plan.id,
         upsellId: isUpsell && upsell ? upsell.id : null,
         amountCentsOverride: upsellOverridePrice,
         sessionId,
+        leadToken,
       });
 
+      setPendingPurchaseId(charge.purchase.id);
       setMessages((prev) => [
         ...prev,
         {
@@ -252,6 +297,9 @@ export function PublicWhatsAppChat({
           },
           time: nowTime(),
         },
+        ...(charge.audioPreset
+          ? [{ id: `pix_aud_${Date.now()}`, sender: 'model' as const, type: 'audio' as const, audio: charge.audioPreset, time: nowTime() }]
+          : []),
       ]);
 
       // Se Upsell estiver ativo no chat e esta foi a compra principal, oferece o Upsell!
@@ -286,23 +334,29 @@ export function PublicWhatsAppChat({
     }
   };
 
-  const handleCheckPayment = async (purchaseId: string) => {
-    setCheckingPurchaseId(purchaseId);
+  const handleCheckPayment = async (purchaseId: string, silent = false) => {
+    if (previewMode) return;
+    if (!silent) setCheckingPurchaseId(purchaseId);
     try {
-      const res = await api.checkProfilePayment(profile.slug, { purchaseId, sessionId });
+      const res = await api.checkProfilePayment(profile.slug, { purchaseId, sessionId, leadToken });
       if (res.purchase.status === 'pago') {
         setUnlockedVip(true);
+        setPendingPurchaseId(null);
+        if (res.vipInviteLink) setVipInviteLink(res.vipInviteLink);
         setMessages((prev) => [
           ...prev,
           {
             id: `paid_${Date.now()}`,
             sender: 'model',
             type: 'text',
-            text: `🎉 **PAGAMENTO CONFIRMADO!** Nosso chat VIP foi 100% desbloqueado! Clique no botão do meu Telegram ou aguarde que já liberei seu acesso exclusivo! 💋🔥`,
+            text: `🎉 **PAGAMENTO CONFIRMADO!** Nosso chat VIP foi 100% desbloqueado! ${res.vipInviteLink ? `Acesse agora seu VIP: ${res.vipInviteLink}` : 'Seu acesso exclusivo já está liberado!'} 💋🔥`,
             time: nowTime(),
           },
+          ...(res.audioPreset
+            ? [{ id: `paid_aud_${Date.now()}`, sender: 'model' as const, type: 'audio' as const, audio: res.audioPreset, time: nowTime() }]
+            : []),
         ]);
-      } else {
+      } else if (!silent) {
         setMessages((prev) => [
           ...prev,
           {
@@ -315,9 +369,18 @@ export function PublicWhatsAppChat({
         ]);
       }
     } finally {
-      setCheckingPurchaseId(null);
+      if (!silent) setCheckingPurchaseId(null);
     }
   };
+
+  // Auto-sincronização em tempo real do PIX pendente a cada 8s
+  useEffect(() => {
+    if (!pendingPurchaseId || unlockedVip || previewMode) return;
+    const timer = window.setInterval(() => {
+      void handleCheckPayment(pendingPurchaseId, true);
+    }, 8_000);
+    return () => window.clearInterval(timer);
+  }, [pendingPurchaseId, unlockedVip, previewMode]);
 
   const upsellPrice = cfg?.upsellPriceCents || upsell?.priceCents || 2990;
   const upsellTitle = cfg?.upsellHeadline || upsell?.title || '🔥 Pack Proibido + Chamada de Vídeo Privada';

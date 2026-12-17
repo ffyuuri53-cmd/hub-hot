@@ -174,8 +174,8 @@ export const api = {
     }),
   stopLeadFollowUp: (id: string) =>
     patch<{ ok: boolean; lead: Lead }>(`/api/leads/${id}/followup`, { action: 'stop' }),
-  uploadMedia: (input: { filename: string; dataUrl: string; mediaType?: 'photo' | 'video' | 'animation' }) =>
-    post<{ ok: boolean; url: string; fullUrl: string; filename: string; size: number; mediaType: 'photo' | 'video' | 'animation' }>(
+  uploadMedia: (input: { filename: string; dataUrl: string; mediaType?: 'photo' | 'video' | 'animation' | 'audio' }) =>
+    post<{ ok: boolean; url: string; fullUrl: string; dataUrl?: string; filename: string; size: number; mediaType: 'photo' | 'video' | 'animation' | 'audio' }>(
       '/api/upload',
       input
     ),
@@ -319,18 +319,25 @@ export const api = {
   updateProfile: (id: string, input: Partial<CreateModelProfileInput>) =>
     patch<{ ok: boolean; profile: ModelProfile }>(`/api/profiles/${id}`, input),
   deleteProfile: (id: string) => remove<{ ok: boolean }>(`/api/profiles/${id}`),
-  getPublicProfile: (slug: string, isUnique?: boolean) =>
-    request<{
+  getPublicProfile: (slug: string, isUnique?: boolean, sessionId?: string) => {
+    const params = new URLSearchParams();
+    if (isUnique) params.set('unique', '1');
+    if (sessionId) params.set('sessionId', sessionId);
+    const qs = params.toString();
+    return request<{
       ok: boolean;
       profile: ModelProfile;
+      leadToken?: string;
       botInfo?: { id: string; firstName: string; username: string; avatarUrl: string | null } | null;
       plans?: Product[];
       upsell?: UpsellOffer | null;
-    }>(`/api/public/profiles/${slug}${isUnique ? '?unique=1' : ''}`),
+    }>(`/api/public/profiles/${slug}${qs ? `?${qs}` : ''}`);
+  },
   trackQuizProgress: (
     slug: string,
     input: {
       sessionId: string;
+      leadToken?: string;
       visitorLabel?: string;
       currentStep: number;
       totalSteps: number;
@@ -340,7 +347,7 @@ export const api = {
   ) => post<{ ok: boolean }>(`/api/public/profiles/${slug}/quiz-progress`, input),
   sendProfileChat: (
     slug: string,
-    input: { sessionId: string; message: string; historyCount?: number }
+    input: { sessionId: string; leadToken?: string; message: string; historyCount?: number }
   ) =>
     post<{
       ok: boolean;
@@ -358,6 +365,7 @@ export const api = {
       upsellId?: string | null;
       amountCentsOverride?: number;
       sessionId?: string;
+      leadToken?: string;
       customerName?: string;
     }
   ) =>
@@ -368,9 +376,15 @@ export const api = {
       checkoutUrl?: string | null;
       gatewayName: string;
       amount: string;
+      audioPreset?: { id: string; title: string; durationSec: number; audioUrl?: string; transcript: string } | null;
     }>(`/api/public/profiles/${slug}/charge`, input),
-  checkProfilePayment: (slug: string, input: { purchaseId: string; sessionId?: string }) =>
-    post<{ ok: boolean; purchase: Purchase }>(`/api/public/profiles/${slug}/check-payment`, input),
+  checkProfilePayment: (slug: string, input: { purchaseId: string; sessionId?: string; leadToken?: string }) =>
+    post<{
+      ok: boolean;
+      purchase: Purchase;
+      vipInviteLink?: string | null;
+      audioPreset?: { id: string; title: string; durationSec: number; audioUrl?: string; transcript: string } | null;
+    }>(`/api/public/profiles/${slug}/check-payment`, input),
   recordProfileClick: (slug: string, buttonId: string) =>
     post<{ ok: boolean; clicks: number }>(`/api/public/profiles/${slug}/click`, { buttonId }),
   recordProfileExit: (slug: string) =>

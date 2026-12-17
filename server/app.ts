@@ -866,7 +866,7 @@ app.delete('/api/leads/:id', (req, res) => {
 const uploadSchema = z.object({
   filename: z.string().trim().min(1).max(255),
   dataUrl: z.string().min(10),
-  mediaType: z.enum(['photo', 'video', 'animation']).optional(),
+  mediaType: z.enum(['photo', 'video', 'animation', 'audio']).optional(),
 });
 
 app.post(
@@ -895,12 +895,18 @@ app.post(
       else if (mime.includes('gif')) ext = 'gif';
       else if (mime.includes('mp4')) ext = 'mp4';
       else if (mime.includes('webm')) ext = 'webm';
+      else if (mime.includes('mpeg') || mime.includes('mp3')) ext = 'mp3';
+      else if (mime.includes('ogg')) ext = 'ogg';
+      else if (mime.includes('wav')) ext = 'wav';
+      else if (mime.includes('m4a') || mime.includes('aac')) ext = 'm4a';
       else ext = 'bin';
     }
 
-    let detectedType: 'photo' | 'video' | 'animation' = 'photo';
+    let detectedType: 'photo' | 'video' | 'animation' | 'audio' = 'photo';
     if (parsed.data.mediaType) {
       detectedType = parsed.data.mediaType;
+    } else if (mime.includes('audio') || ['mp3', 'ogg', 'wav', 'm4a', 'aac', 'opus'].includes(ext)) {
+      detectedType = 'audio';
     } else if (mime.includes('video') || ['mp4', 'webm', 'mov', 'm4v'].includes(ext)) {
       detectedType = 'video';
     } else if (mime.includes('gif') || ext === 'gif') {
@@ -917,8 +923,9 @@ app.post(
 
     return res.json({
       ok: true,
-      url: `/uploads/${safeName}`,
+      url: detectedType === 'audio' && buffer.length <= 2 * 1024 * 1024 ? parsed.data.dataUrl : `/uploads/${safeName}`,
       fullUrl,
+      dataUrl: detectedType === 'audio' && buffer.length <= 2 * 1024 * 1024 ? parsed.data.dataUrl : undefined,
       filename: safeName,
       size: buffer.length,
       mediaType: detectedType,

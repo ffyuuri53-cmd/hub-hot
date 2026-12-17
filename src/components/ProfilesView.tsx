@@ -49,6 +49,8 @@ import {
   createDefaultWhatsAppChat,
   ProfileQuizChatEditor,
 } from './ProfileQuizChatEditor';
+import { PublicSpicyQuiz } from './PublicSpicyQuiz';
+import { PublicWhatsAppChat } from './PublicWhatsAppChat';
 import { useToast } from './Toast';
 import { SmartImageInput } from './SmartImageInput';
 
@@ -124,6 +126,7 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
   const [extraAction, setExtraAction] = useState<ProfileExtraAction>(() => createDefaultExtraAction());
   const [quiz, setQuiz] = useState<ModelQuizConfig>(() => createDefaultQuiz());
   const [whatsappChat, setWhatsappChat] = useState<WhatsAppChatConfig>(() => createDefaultWhatsAppChat());
+  const [previewTab, setPreviewTab] = useState<'bio' | 'quiz' | 'whatsapp'>('bio');
 
   const profiles = state.profiles || [];
   const filteredProfiles =
@@ -994,14 +997,120 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
               </div>
             </div>
 
-            {/* Lado Direito: PREVIEW AO VIVO DA TELA DO CLIENTE (MÓVEL) */}
+            {/* Lado Direito: PREVIEW AO VIVO DA TELA DO CLIENTE (MÓVEL 100% REAL) */}
             <div className="flex flex-col items-center">
               <span className="mb-2 text-xs font-bold uppercase tracking-wider text-[#8da0b6] flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-[#d4f933]" /> Preview em Tempo Real (Mobile)
+                <Sparkles className="h-3.5 w-3.5 text-[#d4f933]" /> Preview 100% Real (Visão do Lead)
               </span>
 
+              <div className="mb-3 flex flex-wrap justify-center gap-1 rounded-xl border border-[#232b3b] bg-[#0b0f17] p-1">
+                {[
+                  { id: 'bio' as const, label: '📱 Bio Link' },
+                  { id: 'quiz' as const, label: '🔥 Quiz Picante' },
+                  { id: 'whatsapp' as const, label: '💬 WhatsApp Chat' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPreviewTab(tab.id)}
+                    className={`rounded-lg px-2.5 py-1 text-[10px] font-bold transition ${
+                      previewTab === tab.id
+                        ? 'bg-[#d4f933] text-[#090c12]'
+                        : 'text-[#8e9bb0] hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {previewTab === 'quiz' && (() => {
+                const draftProfile: ModelProfile = {
+                  id: editingProfile?.id || 'preview',
+                  botId,
+                  slug: slug || 'modelo',
+                  name: name || 'Modelo VIP',
+                  verified,
+                  handle: handle || '@modelo',
+                  bio,
+                  followersCount,
+                  bannerUrl: bannerUrl || 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80',
+                  avatarUrl,
+                  overlayGradient,
+                  socialLinks,
+                  buttons: buttons.map((b, i) => ({ ...b, clicks: b.clicks ?? 0, order: i })),
+                  extraAction,
+                  quiz,
+                  whatsappChat,
+                  metrics: editingProfile?.metrics || { views: 0, uniqueVisitors: 0, clicks: 0, exits: 0 },
+                  active: true,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                };
+                const linkedBot = state.bots.find((b) => b.id === botId);
+                return (
+                  <div className="w-[330px] h-[580px] overflow-y-auto rounded-[2.4rem] border-[6px] border-[#1f2634] bg-[#07090e] shadow-2xl">
+                    <PublicSpicyQuiz
+                      profile={draftProfile}
+                      quiz={quiz}
+                      sessionId="preview_sess"
+                      previewMode
+                      botAvatar={linkedBot?.avatarUrl}
+                      onBack={() => setPreviewTab('bio')}
+                      onOpenWhatsApp={() => setPreviewTab('whatsapp')}
+                    />
+                  </div>
+                );
+              })()}
+
+              {previewTab === 'whatsapp' && (() => {
+                const draftProfile: ModelProfile = {
+                  id: editingProfile?.id || 'preview',
+                  botId,
+                  slug: slug || 'modelo',
+                  name: name || 'Modelo VIP',
+                  verified,
+                  handle: handle || '@modelo',
+                  bio,
+                  followersCount,
+                  bannerUrl: bannerUrl || 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=800&q=80',
+                  avatarUrl,
+                  overlayGradient,
+                  socialLinks,
+                  buttons: buttons.map((b, i) => ({ ...b, clicks: b.clicks ?? 0, order: i })),
+                  extraAction,
+                  quiz,
+                  whatsappChat,
+                  metrics: editingProfile?.metrics || { views: 0, uniqueVisitors: 0, clicks: 0, exits: 0 },
+                  active: true,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                };
+                const linkedBot = state.bots.find((b) => b.id === botId);
+                const activePlans = state.products
+                  .filter((p) => p.active && (!p.botIds?.length || p.botIds.includes(botId)))
+                  .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+                return (
+                  <div className="w-[330px] h-[580px] overflow-hidden rounded-[2.4rem] border-[6px] border-[#1f2634] bg-[#060a0d] shadow-2xl">
+                    <PublicWhatsAppChat
+                      profile={draftProfile}
+                      botInfo={
+                        linkedBot
+                          ? { id: linkedBot.id, firstName: linkedBot.firstName, username: linkedBot.username, avatarUrl: linkedBot.avatarUrl }
+                          : null
+                      }
+                      plans={activePlans}
+                      upsell={state.upsells?.find((u) => u.active) || null}
+                      sessionId="preview_sess"
+                      previewMode
+                      onBack={() => setPreviewTab('bio')}
+                    />
+                  </div>
+                );
+              })()}
+
               {/* Moldura de Smartphone Dark com fundo dinâmico conforme degradê */}
-              {(() => {
+              {previewTab === 'bio' && (() => {
                 const previewGradientClass =
                   overlayGradient === 'violet-glow'
                     ? 'from-transparent via-[#140826]/85 to-[#080312]'
@@ -1129,6 +1238,24 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
 
                       {/* Cards de Botões Preview */}
                       <div className="p-3 space-y-2.5">
+                        {extraAction.enabled && (
+                          <div
+                            onClick={() => setPreviewTab(extraAction.target === 'whatsapp_chat' ? 'whatsapp' : 'quiz')}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-rose-500/40 bg-gradient-to-r from-rose-600/25 to-amber-500/20 p-2.5"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-500 text-white">
+                                <Flame className="h-3.5 w-3.5 fill-current" />
+                              </div>
+                              <span className="truncate text-[10px] font-extrabold text-white">{extraAction.text}</span>
+                            </div>
+                            {extraAction.badge && (
+                              <span className="shrink-0 rounded-full bg-[#d4f933] px-1.5 py-0.5 text-[7px] font-black text-black">
+                                {extraAction.badge}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {buttons.map((btn, idx) => (
                           <div
                             key={idx}

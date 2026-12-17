@@ -28,6 +28,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
   const [botInfo, setBotInfo] = useState<{ id: string; firstName: string; username: string; avatarUrl: string | null } | null>(null);
   const [plans, setPlans] = useState<Product[]>([]);
   const [upsell, setUpsell] = useState<UpsellOffer | null>(null);
+  const [leadToken, setLeadToken] = useState<string>('');
   const [viewMode, setViewMode] = useState<'profile' | 'quiz' | 'whatsapp'>('profile');
   const [sessionId] = useState(() => {
     try {
@@ -71,9 +72,10 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
     async function load() {
       try {
         setLoading(true);
-        const res = await api.getPublicProfile(slug, isUnique);
+        const res = await api.getPublicProfile(slug, isUnique, sessionId);
         if (cancelled) return;
         setProfile(res.profile);
+        if (res.leadToken) setLeadToken(res.leadToken);
         setBotInfo(res.botInfo || null);
         setPlans(res.plans || []);
         setUpsell(res.upsell || null);
@@ -207,6 +209,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
         profile={profile}
         quiz={activeQuiz}
         sessionId={sessionId}
+        leadToken={leadToken}
         botAvatar={botInfo?.avatarUrl}
         onBack={() => setViewMode('profile')}
         onOpenWhatsApp={() => setViewMode('whatsapp')}
@@ -222,6 +225,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
         plans={plans}
         upsell={upsell}
         sessionId={sessionId}
+        leadToken={leadToken}
         onBack={() => setViewMode('profile')}
       />
     );

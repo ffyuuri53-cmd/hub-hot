@@ -16,6 +16,8 @@ interface PublicSpicyQuizProps {
   profile: ModelProfile;
   quiz: ModelQuizConfig;
   sessionId: string;
+  leadToken?: string;
+  previewMode?: boolean;
   botAvatar?: string | null;
   onBack: () => void;
   onOpenWhatsApp: () => void;
@@ -32,6 +34,8 @@ export function PublicSpicyQuiz({
   profile,
   quiz,
   sessionId,
+  leadToken,
+  previewMode = false,
   botAvatar,
   onBack,
   onOpenWhatsApp,
@@ -49,15 +53,17 @@ export function PublicSpicyQuiz({
     : Math.min(100, Math.round(((stepIndex + (selectedOptId ? 1 : 0)) / totalSteps) * 100));
 
   useEffect(() => {
+    if (previewMode) return;
     void api
       .trackQuizProgress(profile.slug, {
         sessionId,
+        leadToken,
         currentStep: 0,
         totalSteps,
         status: 'em_andamento',
       })
       .catch(() => undefined);
-  }, [profile.slug, sessionId, totalSteps]);
+  }, [profile.slug, sessionId, leadToken, totalSteps, previewMode]);
 
   const handleSelectOption = (option: QuizOption) => {
     if (!currentQuestion || selectedOptId) return;
@@ -76,20 +82,23 @@ export function PublicSpicyQuiz({
     const nextStep = stepIndex + 1;
     const isLast = nextStep >= questions.length;
 
-    void api
-      .trackQuizProgress(profile.slug, {
-        sessionId,
-        currentStep: nextStep,
-        totalSteps,
-        status: isLast ? 'concluido' : 'em_andamento',
-        answer: {
-          questionId: currentQuestion.id,
-          question: currentQuestion.question,
-          optionText: option.text,
-          isCorrect: option.isCorrect,
-        },
-      })
-      .catch(() => undefined);
+    if (!previewMode) {
+      void api
+        .trackQuizProgress(profile.slug, {
+          sessionId,
+          leadToken,
+          currentStep: nextStep,
+          totalSteps,
+          status: isLast ? 'concluido' : 'em_andamento',
+          answer: {
+            questionId: currentQuestion.id,
+            question: currentQuestion.question,
+            optionText: option.text,
+            isCorrect: option.isCorrect,
+          },
+        })
+        .catch(() => undefined);
+    }
 
     setTimeout(() => {
       setSelectedOptId(null);

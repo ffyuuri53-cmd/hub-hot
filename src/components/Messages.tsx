@@ -564,7 +564,7 @@ export function Messages({
           });
           if (res.ok) {
             setMediaUrl(res.url);
-            setMediaType(res.mediaType);
+            setMediaType(res.mediaType === 'audio' ? detected : res.mediaType);
             notify('success', 'Mídia Carregada!', `${file.name} foi anexado com sucesso.`);
           }
         } catch {

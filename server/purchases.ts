@@ -56,6 +56,13 @@ export function deliveryTemplate(product: Product | null): string {
 async function deliverAccess(purchase: Purchase): Promise<{ ok: boolean; error?: string }> {
   const lead = purchase.leadId ? store.findLeadById(purchase.leadId) : null;
   if (!lead) return { ok: false, error: 'Compra sem lead vinculado: entrega manual necessária.' };
+
+  // Leads do Chat WhatsApp Interno recebem a liberação diretamente na conversa web
+  if (lead.telegramUserId.startsWith('wa_')) {
+    store.updatePurchase(purchase.id, { deliverySentAt: new Date().toISOString() });
+    return { ok: true };
+  }
+
   const product = purchase.productId ? store.findProduct(purchase.productId) : null;
   const upsell = purchase.upsellId ? store.findUpsell(purchase.upsellId) : null;
   const bot = store.findBot(purchase.botId);
@@ -154,9 +161,27 @@ export async function confirmPayment(
   if (updated.leadId) {
     const lead = store.findLeadById(updated.leadId);
     if (lead && lead.status !== 'cliente') {
-      store.updateLead(lead.id, { status: 'cliente' });
+      store.updateLead(lead.id, { status: 'cliente', vipUnlocked: true, vipUnlockedAt: new Date().toISOString() });
     }
     stopFollowUpForLead(updated.leadId, 'Compra aprovada.');
+  }
+
+  // Sincroniza conversão na sessão ao vivo do Quiz/WhatsApp quando paga via webhook ou reconciliação
+  const waMatch = updated.notes?.match(/whatsapp_session:([^\s;]+)/);
+  if (waMatch && waMatch[1]) {
+    const sessId = waMatch[1];
+    const existingSess = store.getPublicState().quizSessions?.find((s) => s.id === sessId);
+    if (existingSess) {
+      store.upsertQuizSession({
+        sessionId: sessId,
+        profileId: existingSess.profileId,
+        slug: existingSess.slug,
+        botId: existingSess.botId,
+        currentStep: existingSess.totalSteps,
+        totalSteps: existingSess.totalSteps,
+        status: 'comprou',
+      });
+    }
   }
 
   if (wasPaid || options.deliver === false || updated.deliverySentAt) {

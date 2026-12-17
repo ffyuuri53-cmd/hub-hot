@@ -30,7 +30,7 @@ import {
   sendUpsellOfferToLead,
   webhookUrl,
 } from './purchases.js';
-import { encryptSecret, randomToken, safeEqual } from './security.js';
+import { encryptSecret, randomToken, safeEqual, signLeadSession, verifyLeadSession } from './security.js';
 import { newId, store } from './store.js';
 import { generateVariants, renderTemplate, contextForLead } from './templates.js';
 import { getAccessToken, isConfigured, normalizeError } from './syncpay.js';
@@ -192,9 +192,12 @@ export function registerPublicRoutes(app: Express): void {
           : chatCfg?.upsellEnabled
           ? publicState.upsells.find((u) => u.active && u.trigger === 'after_purchase') || null
           : null;
+      const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+      const leadToken = sessionId ? signLeadSession(updated.slug, sessionId) : undefined;
       return res.json({
         ok: true,
         profile: updated,
+        leadToken,
         botInfo: linkedBot
           ? { id: linkedBot.id, firstName: linkedBot.firstName, username: linkedBot.username, avatarUrl: linkedBot.avatarUrl }
           : null,
@@ -212,6 +215,7 @@ export function registerPublicRoutes(app: Express): void {
       if (!profile) return res.status(404).json({ error: 'Perfil não encontrado.' });
       const body = (req.body || {}) as {
         sessionId?: string;
+        leadToken?: string;
         visitorLabel?: string;
         currentStep?: number;
         totalSteps?: number;
@@ -220,6 +224,10 @@ export function registerPublicRoutes(app: Express): void {
       };
       const sessionId = String(body.sessionId || '').trim();
       if (!sessionId) return res.status(400).json({ error: 'sessionId é obrigatório.' });
+      const token = String(req.headers['x-lead-token'] || body.leadToken || '').trim();
+      if (!verifyLeadSession(token, profile.slug, sessionId)) {
+        return res.status(403).json({ error: 'Sessão criptografada inválida ou expirada.' });
+      }
       const session = store.upsertQuizSession({
         sessionId,
         profileId: profile.id,
@@ -242,7 +250,12 @@ export function registerPublicRoutes(app: Express): void {
       const profile = store.findProfileBySlug(slug);
       if (!profile) return res.status(404).json({ error: 'Perfil não encontrado.' });
 
-      const body = (req.body || {}) as { sessionId?: string; message?: string; historyCount?: number };
+      const body = (req.body || {}) as { sessionId?: string; leadToken?: string; message?: string; historyCount?: number };
+      const sessionId = String(body.sessionId || '').trim();
+      const token = String(req.headers['x-lead-token'] || body.leadToken || '').trim();
+      if (!sessionId || !verifyLeadSession(token, profile.slug, sessionId)) {
+        return res.status(403).json({ error: 'Sessão criptografada inválida ou expirada.' });
+      }
       const text = String(body.message || '').trim();
       const lower = text
         .toLowerCase()
@@ -293,6 +306,31 @@ export function registerPublicRoutes(app: Express): void {
         }
         if (matchedTpl.sendPlans || chatCfg?.alwaysProposePlans !== false) {
           replies.push({ type: 'plans', delayMs: 800 });
+        }
+        return res.json({ ok: true, replies });
+      }
+
+      // 1.5 Verifica fluxo de áudio inteligente por palavra-chave
+      const wantsAudioDirect = /\b(audio|voz|fala|geme|gemido|ouvir)\b/.test(lower);
+      const matchedAudio = (chatCfg?.audioPresets || []).find(
+        (aud) =>
+          (aud.triggerStage === 'on_keyword' || !aud.triggerStage) &&
+          (aud.triggerKeywords || []).some((kw) => {
+            const cleanKw = kw
+              .trim()
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '');
+            return cleanKw && lower.includes(cleanKw);
+          })
+      );
+      if (matchedAudio && !wantsAudioDirect) {
+        replies.push({ type: 'audio', audioPreset: matchedAudio, delayMs: matchedAudio.delayMs || 1200 });
+        if (matchedAudio.nextMessageText) {
+          replies.push({ type: 'text', text: matchedAudio.nextMessageText, delayMs: 900 });
+        }
+        if (matchedAudio.sendPlansAfter && plans.length > 0) {
+          replies.push({ type: 'plans', delayMs: 700 });
         }
         return res.json({ ok: true, replies });
       }
@@ -386,17 +424,42 @@ export function registerPublicRoutes(app: Express): void {
         upsellId?: string | null;
         amountCentsOverride?: number;
         sessionId?: string;
+        leadToken?: string;
         customerName?: string;
       };
       if (!body.productId) return res.status(400).json({ error: 'productId é obrigatório.' });
+      const sessionId = String(body.sessionId || '').trim();
+      const token = String(req.headers['x-lead-token'] || body.leadToken || '').trim();
+      if (!sessionId || !verifyLeadSession(token, profile.slug, sessionId)) {
+        return res.status(403).json({ error: 'Sessão criptografada inválida ou expirada.' });
+      }
       try {
+        // Cria ou atualiza um Lead real no CRM vinculado a este Chat WhatsApp
+        const { lead } = store.upsertLead({
+          botId: profile.botId,
+          telegramUserId: `wa_${sessionId}`,
+          name: body.customerName || `Lead WhatsApp #${sessionId.slice(-4).toUpperCase()}`,
+          username: null,
+          sourceChatId: `whatsapp:${sessionId}`,
+          sourceChatTitle: `WhatsApp Chat (/p/${profile.slug})`,
+          lastMessageText: '[Iniciou pagamento PIX no Chat WhatsApp]',
+          trackingSource: `whatsapp_quiz:${profile.slug}`,
+        });
+
         const result = await createCharge({
           botId: profile.botId,
+          leadId: lead.id,
           productId: body.productId,
           upsellId: body.upsellId || null,
           amountCentsOverride: body.amountCentsOverride,
-          customerName: body.customerName || `WhatsApp Chat (${profile.slug})`,
+          customerName: lead.name,
         });
+        store.updatePurchase(result.purchase.id, { notes: `whatsapp_session:${sessionId}` });
+
+        const pixAudio = (profile.whatsappChat?.audioPresets || []).find(
+          (a) => a.triggerStage === 'on_pix_generated'
+        );
+
         return res.status(201).json({
           ok: true,
           purchase: result.purchase,
@@ -404,6 +467,7 @@ export function registerPublicRoutes(app: Express): void {
           checkoutUrl: result.checkoutUrl,
           gatewayName: result.gatewayName,
           amount: formatCents(result.purchase.amountCents),
+          audioPreset: pixAudio || null,
         });
       } catch (error) {
         return res.status(502).json({ error: (error as Error).message });
@@ -417,14 +481,19 @@ export function registerPublicRoutes(app: Express): void {
       const slug = String(req.params.slug || '').trim();
       const profile = store.findProfileBySlug(slug);
       if (!profile) return res.status(404).json({ error: 'Perfil não encontrado.' });
-      const body = (req.body || {}) as { purchaseId?: string; sessionId?: string };
+      const body = (req.body || {}) as { purchaseId?: string; sessionId?: string; leadToken?: string };
       if (!body.purchaseId) return res.status(400).json({ error: 'purchaseId é obrigatório.' });
+      const sessionId = String(body.sessionId || '').trim();
+      const token = String(req.headers['x-lead-token'] || body.leadToken || '').trim();
+      if (!sessionId || !verifyLeadSession(token, profile.slug, sessionId)) {
+        return res.status(403).json({ error: 'Sessão criptografada inválida ou expirada.' });
+      }
       try {
         const purchase = await reconcilePurchase(body.purchaseId);
         if (!purchase) return res.status(404).json({ error: 'Cobrança não encontrada.' });
-        if (purchase.status === 'pago' && body.sessionId) {
+        if (purchase.status === 'pago') {
           store.upsertQuizSession({
-            sessionId: body.sessionId,
+            sessionId,
             profileId: profile.id,
             slug: profile.slug,
             botId: profile.botId,
@@ -433,7 +502,16 @@ export function registerPublicRoutes(app: Express): void {
             status: 'comprou',
           });
         }
-        return res.json({ ok: true, purchase });
+        const linkedBot = store.findBot(profile.botId);
+        const paidAudio = (profile.whatsappChat?.audioPresets || []).find(
+          (a) => a.triggerStage === 'after_payment'
+        );
+        return res.json({
+          ok: true,
+          purchase,
+          vipInviteLink: purchase.status === 'pago' ? linkedBot?.vipInviteLink || null : null,
+          audioPreset: purchase.status === 'pago' ? paidAudio || null : null,
+        });
       } catch (error) {
         return res.status(502).json({ error: (error as Error).message });
       }
