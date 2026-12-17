@@ -30,10 +30,25 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { AppState, CreateModelProfileInput, ModelProfile, ProfileButton, ProfileGradient } from '@shared/types';
+import type {
+  AppState,
+  CreateModelProfileInput,
+  ModelProfile,
+  ModelQuizConfig,
+  ProfileButton,
+  ProfileExtraAction,
+  ProfileGradient,
+  WhatsAppChatConfig,
+} from '@shared/types';
 import { api } from '../lib/api';
 import { formatNumber, relativeTime } from '../lib/format';
 import { Modal } from './Modal';
+import {
+  createDefaultExtraAction,
+  createDefaultQuiz,
+  createDefaultWhatsAppChat,
+  ProfileQuizChatEditor,
+} from './ProfileQuizChatEditor';
 import { useToast } from './Toast';
 import { SmartImageInput } from './SmartImageInput';
 
@@ -106,6 +121,9 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
       clicks: 0,
     },
   ]);
+  const [extraAction, setExtraAction] = useState<ProfileExtraAction>(() => createDefaultExtraAction());
+  const [quiz, setQuiz] = useState<ModelQuizConfig>(() => createDefaultQuiz());
+  const [whatsappChat, setWhatsappChat] = useState<WhatsAppChatConfig>(() => createDefaultWhatsAppChat());
 
   const profiles = state.profiles || [];
   const filteredProfiles =
@@ -170,6 +188,14 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
         clicks: 0,
       },
     ]);
+    setExtraAction(createDefaultExtraAction());
+    setQuiz(createDefaultQuiz());
+    setWhatsappChat(
+      createDefaultWhatsAppChat(
+        state.bots[0]?.firstName || 'Valentina Rodríguez',
+        state.bots[0]?.avatarUrl || ''
+      )
+    );
     setModalOpen(true);
   };
 
@@ -197,6 +223,9 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
         ...btn,
       }))
     );
+    setExtraAction(profile.extraAction || createDefaultExtraAction());
+    setQuiz(profile.quiz || createDefaultQuiz());
+    setWhatsappChat(profile.whatsappChat || createDefaultWhatsAppChat(profile.name, profile.avatarUrl || ''));
     setModalOpen(true);
   };
 
@@ -246,6 +275,9 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
           active: b.active ?? true,
           clicks: b.clicks ?? 0,
         })),
+        extraAction,
+        quiz,
+        whatsappChat,
         active: true,
       };
 
@@ -387,6 +419,69 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
             </span>
             <div className="mt-1 text-lg font-bold text-white">{formatNumber(totalExits)}</div>
             <span className="text-[10px] text-[#556377]">Retenção: {avgRetention}%</span>
+          </div>
+        </section>
+      )}
+
+      {/* Monitoramento em Tempo Real do Quiz & Chat WhatsApp */}
+      {(state.quizSessions || []).length > 0 && (
+        <section className="rounded-3xl border border-[#232b3b] bg-[#0c1017] p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-400" />
+                Leads no Quiz & WhatsApp ao Vivo ({(state.quizSessions || []).length})
+              </h3>
+              <p className="text-[11px] text-[#7c889d]">
+                Acompanhe em tempo real quem está respondendo o quiz picante ou conversando no chat da modelo.
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {(state.quizSessions || [])
+              .filter((s) => selectedBotId === 'all' || s.botId === selectedBotId)
+              .slice(0, 9)
+              .map((sess) => {
+                const statusBadge =
+                  sess.status === 'comprou'
+                    ? 'border-[#d4f933]/40 bg-[#d4f933]/15 text-[#d4f933]'
+                    : sess.status === 'no_chat'
+                    ? 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300'
+                    : sess.status === 'concluido'
+                    ? 'border-sky-400/35 bg-sky-400/10 text-sky-300'
+                    : 'border-rose-400/35 bg-rose-400/10 text-rose-300';
+                const statusText =
+                  sess.status === 'comprou'
+                    ? '💰 Comprou VIP'
+                    : sess.status === 'no_chat'
+                    ? '💬 No WhatsApp'
+                    : sess.status === 'concluido'
+                    ? '✅ Concluiu Quiz'
+                    : '🔥 Fazendo Quiz';
+                return (
+                  <div key={sess.id} className="rounded-2xl border border-[#1f2635] bg-[#101520] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{sess.visitorLabel}</span>
+                      <span className={`badge text-[10px] ${statusBadge}`}>{statusText}</span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-[#7c889d]">
+                      <span>/p/{sess.slug}</span>
+                      <span>
+                        Etapa {sess.currentStep}/{sess.totalSteps} ({sess.progressPercent}%)
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#1b2232]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 to-[#d4f933] transition-all"
+                        style={{ width: `${sess.progressPercent}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 text-[10px] text-[#667387]">
+                      Atualizado {relativeTime(sess.updatedAt)}
+                    </div>
+                  </div>
+                );
+              })}
           </div>
         </section>
       )}
@@ -1076,6 +1171,16 @@ export function ProfilesView({ state, selectedBotId, refresh }: ProfilesViewProp
               })()}
             </div>
           </div>
+
+          <ProfileQuizChatEditor
+            state={state}
+            extraAction={extraAction}
+            onChangeExtraAction={setExtraAction}
+            quiz={quiz}
+            onChangeQuiz={setQuiz}
+            whatsappChat={whatsappChat}
+            onChangeWhatsappChat={setWhatsappChat}
+          />
 
           <div className="flex items-center justify-end gap-3 border-t border-[#1e2533] pt-4">
             <button

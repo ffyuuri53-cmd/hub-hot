@@ -320,7 +320,57 @@ export const api = {
     patch<{ ok: boolean; profile: ModelProfile }>(`/api/profiles/${id}`, input),
   deleteProfile: (id: string) => remove<{ ok: boolean }>(`/api/profiles/${id}`),
   getPublicProfile: (slug: string, isUnique?: boolean) =>
-    request<{ ok: boolean; profile: ModelProfile }>(`/api/public/profiles/${slug}${isUnique ? '?unique=1' : ''}`),
+    request<{
+      ok: boolean;
+      profile: ModelProfile;
+      botInfo?: { id: string; firstName: string; username: string; avatarUrl: string | null } | null;
+      plans?: Product[];
+      upsell?: UpsellOffer | null;
+    }>(`/api/public/profiles/${slug}${isUnique ? '?unique=1' : ''}`),
+  trackQuizProgress: (
+    slug: string,
+    input: {
+      sessionId: string;
+      visitorLabel?: string;
+      currentStep: number;
+      totalSteps: number;
+      status: 'em_andamento' | 'concluido' | 'no_chat' | 'comprou';
+      answer?: { questionId: string; question: string; optionText: string; isCorrect?: boolean };
+    }
+  ) => post<{ ok: boolean }>(`/api/public/profiles/${slug}/quiz-progress`, input),
+  sendProfileChat: (
+    slug: string,
+    input: { sessionId: string; message: string; historyCount?: number }
+  ) =>
+    post<{
+      ok: boolean;
+      replies: Array<{
+        type: 'text' | 'audio' | 'plans';
+        text?: string;
+        audioPreset?: { id: string; title: string; durationSec: number; audioUrl?: string; transcript: string };
+        delayMs?: number;
+      }>;
+    }>(`/api/public/profiles/${slug}/chat`, input),
+  createProfileCharge: (
+    slug: string,
+    input: {
+      productId: string;
+      upsellId?: string | null;
+      amountCentsOverride?: number;
+      sessionId?: string;
+      customerName?: string;
+    }
+  ) =>
+    post<{
+      ok: boolean;
+      purchase: Purchase;
+      pixCode: string;
+      checkoutUrl?: string | null;
+      gatewayName: string;
+      amount: string;
+    }>(`/api/public/profiles/${slug}/charge`, input),
+  checkProfilePayment: (slug: string, input: { purchaseId: string; sessionId?: string }) =>
+    post<{ ok: boolean; purchase: Purchase }>(`/api/public/profiles/${slug}/check-payment`, input),
   recordProfileClick: (slug: string, buttonId: string) =>
     post<{ ok: boolean; clicks: number }>(`/api/public/profiles/${slug}/click`, { buttonId }),
   recordProfileExit: (slug: string) =>

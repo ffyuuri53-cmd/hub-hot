@@ -179,8 +179,264 @@ export function registerPublicRoutes(app: Express): void {
         return res.status(404).json({ error: 'Perfil não encontrado.' });
       }
       const isUnique = req.query.unique === '1' || req.headers['x-unique-visit'] === '1';
-      const updated = store.recordProfileView(slug, isUnique);
-      return res.json({ ok: true, profile: updated || profile });
+      const updated = store.recordProfileView(slug, isUnique) || profile;
+      const publicState = store.getPublicState();
+      const linkedBot = publicState.bots.find((b) => b.id === updated.botId) || null;
+      const plans = publicState.products
+        .filter((p) => p.active && (!p.botIds?.length || p.botIds.includes(updated.botId)))
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      const chatCfg = updated.whatsappChat;
+      const upsell =
+        chatCfg?.upsellEnabled && chatCfg.upsellId
+          ? publicState.upsells.find((u) => u.id === chatCfg.upsellId && u.active) || null
+          : chatCfg?.upsellEnabled
+          ? publicState.upsells.find((u) => u.active && u.trigger === 'after_purchase') || null
+          : null;
+      return res.json({
+        ok: true,
+        profile: updated,
+        botInfo: linkedBot
+          ? { id: linkedBot.id, firstName: linkedBot.firstName, username: linkedBot.username, avatarUrl: linkedBot.avatarUrl }
+          : null,
+        plans,
+        upsell,
+      });
+    })
+  );
+
+  app.post(
+    '/api/public/profiles/:slug/quiz-progress',
+    asyncHandler(async (req, res) => {
+      const slug = String(req.params.slug || '').trim();
+      const profile = store.findProfileBySlug(slug);
+      if (!profile) return res.status(404).json({ error: 'Perfil não encontrado.' });
+      const body = (req.body || {}) as {
+        sessionId?: string;
+        visitorLabel?: string;
+        currentStep?: number;
+        totalSteps?: number;
+        status?: 'em_andamento' | 'concluido' | 'no_chat' | 'comprou';
+        answer?: { questionId: string; question: string; optionText: string; isCorrect?: boolean };
+      };
+      const sessionId = String(body.sessionId || '').trim();
+      if (!sessionId) return res.status(400).json({ error: 'sessionId é obrigatório.' });
+      const session = store.upsertQuizSession({
+        sessionId,
+        profileId: profile.id,
+        slug: profile.slug,
+        botId: profile.botId,
+        visitorLabel: body.visitorLabel,
+        currentStep: Number(body.currentStep) || 0,
+        totalSteps: Number(body.totalSteps) || Math.max(1, profile.quiz?.questions?.length || 1),
+        status: body.status || 'em_andamento',
+        answer: body.answer,
+      });
+      return res.json({ ok: true, session });
+    })
+  );
+
+  app.post(
+    '/api/public/profiles/:slug/chat',
+    asyncHandler(async (req, res) => {
+      const slug = String(req.params.slug || '').trim();
+      const profile = store.findProfileBySlug(slug);
+      if (!profile) return res.status(404).json({ error: 'Perfil não encontrado.' });
+
+      const body = (req.body || {}) as { sessionId?: string; message?: string; historyCount?: number };
+      const text = String(body.message || '').trim();
+      const lower = text
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const chatCfg = profile.whatsappChat;
+      const plans = store.rawProducts
+        .filter((p) => p.active && (!p.botIds?.length || p.botIds.includes(profile.botId)))
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+      if (body.sessionId) {
+        store.upsertQuizSession({
+          sessionId: String(body.sessionId),
+          profileId: profile.id,
+          slug: profile.slug,
+          botId: profile.botId,
+          currentStep: Math.max(1, profile.quiz?.questions?.length || 1),
+          totalSteps: Math.max(1, profile.quiz?.questions?.length || 1),
+          status: 'no_chat',
+        });
+      }
+
+      const replies: Array<{
+        type: 'text' | 'audio' | 'plans';
+        text?: string;
+        audioPreset?: { id: string; title: string; durationSec: number; audioUrl?: string; transcript: string };
+        delayMs?: number;
+      }> = [];
+
+      // 1. Verifica templates picantes personalizados configurados pelo admin
+      const customTemplates = (chatCfg?.spicyTemplates || []).filter((t) => t.active);
+      const matchedTpl = customTemplates.find((tpl) =>
+        tpl.keywords.some((kw) => {
+          const cleanKw = kw
+            .trim()
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          return cleanKw && lower.includes(cleanKw);
+        })
+      );
+
+      if (matchedTpl) {
+        replies.push({ type: 'text', text: matchedTpl.text, delayMs: 1100 });
+        if (matchedTpl.audioPresetId && chatCfg?.audioPresets) {
+          const audio = chatCfg.audioPresets.find((a) => a.id === matchedTpl.audioPresetId);
+          if (audio) replies.push({ type: 'audio', audioPreset: audio, delayMs: 1400 });
+        }
+        if (matchedTpl.sendPlans || chatCfg?.alwaysProposePlans !== false) {
+          replies.push({ type: 'plans', delayMs: 800 });
+        }
+        return res.json({ ok: true, replies });
+      }
+
+      // 2. Reconhecimento inteligente de intenção do lead (sempre conduzindo para conversão)
+      const wantsAudio = /\b(audio|voz|fala|geme|gemido|ouvir)\b/.test(lower);
+      const wantsPhotoVideo = /\b(foto|video|pack|nude|pelada|ver|amostra|previa|mostra)\b/.test(lower);
+      const wantsPriceOrPlan = /\b(valor|preco|quanto|plano|pix|pagar|assinar|vip|liberar|desbloquear|comprar|quero)\b/.test(lower);
+      const isGreeting = /\b(oi|ola|opa|eai|boa|tudo bem|td bem|salve)\b/.test(lower);
+      const isCompliment = /\b(gostosa|linda|delicia|tesao|maravilhosa|perfeita|safada|amo|quero voce)\b/.test(lower);
+
+      const defaultAudio = chatCfg?.audioPresets?.[0];
+      const unlockPrompt =
+        chatCfg?.unlockChatPrompt?.trim() ||
+        'Para desbloquear nosso chat completo, receber meus conteúdos sem censura e liberar meu acesso VIP agora, escolha um plano abaixo:';
+
+      if (wantsAudio && defaultAudio) {
+        replies.push({
+          type: 'text',
+          text: 'Mmm amor... gravei esse áudio agora bem pertinho do microfone só pra você ouvir 😈🎧',
+          delayMs: 900,
+        });
+        replies.push({ type: 'audio', audioPreset: defaultAudio, delayMs: 1600 });
+        if (chatCfg?.alwaysProposePlans !== false && plans.length > 0) {
+          replies.push({ type: 'text', text: unlockPrompt, delayMs: 1000 });
+          replies.push({ type: 'plans', delayMs: 600 });
+        }
+      } else if (wantsPriceOrPlan) {
+        replies.push({
+          type: 'text',
+          text: `Que delícia que você quer desbloquear tudo comigo, amor! 🔥 O acesso é imediato assim que o PIX cair.\n\n${unlockPrompt}`,
+          delayMs: 1100,
+        });
+        replies.push({ type: 'plans', delayMs: 700 });
+      } else if (wantsPhotoVideo) {
+        replies.push({
+          type: 'text',
+          text: 'Aqui no chat bloqueado eu não consigo te mandar meus vídeos completos sem tarja... 🙈 Mas assim que você liberar seu acesso VIP, eu te mando tudo na hora sem censura!',
+          delayMs: 1200,
+        });
+        if (defaultAudio) {
+          replies.push({ type: 'audio', audioPreset: defaultAudio, delayMs: 1400 });
+        }
+        replies.push({ type: 'plans', delayMs: 700 });
+      } else if (isCompliment) {
+        replies.push({
+          type: 'text',
+          text: 'Amei ouvir isso de você, vida... 😍 Tô ficando com muita vontade de te mostrar tudo o que eu faço no privado 😈🔥',
+          delayMs: 1100,
+        });
+        if (chatCfg?.alwaysProposePlans !== false && plans.length > 0) {
+          replies.push({ type: 'text', text: unlockPrompt, delayMs: 1000 });
+          replies.push({ type: 'plans', delayMs: 600 });
+        }
+      } else if (isGreeting) {
+        replies.push({
+          type: 'text',
+          text: `Oie amor! 💋 Que bom que você terminou meu quiz e veio direto pro meu WhatsApp! Tô online aqui agora só pra você...`,
+          delayMs: 1000,
+        });
+        if (defaultAudio) {
+          replies.push({ type: 'audio', audioPreset: defaultAudio, delayMs: 1500 });
+        }
+        if (chatCfg?.alwaysProposePlans !== false && plans.length > 0) {
+          replies.push({ type: 'text', text: unlockPrompt, delayMs: 900 });
+          replies.push({ type: 'plans', delayMs: 600 });
+        }
+      } else {
+        replies.push({
+          type: 'text',
+          text: `Adorei o que você escreveu, gatinho... 😈🔥 Tô aqui te esperando no privado pra gente ir muito além.\n\n${unlockPrompt}`,
+          delayMs: 1200,
+        });
+        if (plans.length > 0) {
+          replies.push({ type: 'plans', delayMs: 700 });
+        }
+      }
+
+      return res.json({ ok: true, replies });
+    })
+  );
+
+  app.post(
+    '/api/public/profiles/:slug/charge',
+    asyncHandler(async (req, res) => {
+      const slug = String(req.params.slug || '').trim();
+      const profile = store.findProfileBySlug(slug);
+      if (!profile) return res.status(404).json({ error: 'Perfil não encontrado.' });
+      const body = (req.body || {}) as {
+        productId?: string;
+        upsellId?: string | null;
+        amountCentsOverride?: number;
+        sessionId?: string;
+        customerName?: string;
+      };
+      if (!body.productId) return res.status(400).json({ error: 'productId é obrigatório.' });
+      try {
+        const result = await createCharge({
+          botId: profile.botId,
+          productId: body.productId,
+          upsellId: body.upsellId || null,
+          amountCentsOverride: body.amountCentsOverride,
+          customerName: body.customerName || `WhatsApp Chat (${profile.slug})`,
+        });
+        return res.status(201).json({
+          ok: true,
+          purchase: result.purchase,
+          pixCode: result.pixCode,
+          checkoutUrl: result.checkoutUrl,
+          gatewayName: result.gatewayName,
+          amount: formatCents(result.purchase.amountCents),
+        });
+      } catch (error) {
+        return res.status(502).json({ error: (error as Error).message });
+      }
+    })
+  );
+
+  app.post(
+    '/api/public/profiles/:slug/check-payment',
+    asyncHandler(async (req, res) => {
+      const slug = String(req.params.slug || '').trim();
+      const profile = store.findProfileBySlug(slug);
+      if (!profile) return res.status(404).json({ error: 'Perfil não encontrado.' });
+      const body = (req.body || {}) as { purchaseId?: string; sessionId?: string };
+      if (!body.purchaseId) return res.status(400).json({ error: 'purchaseId é obrigatório.' });
+      try {
+        const purchase = await reconcilePurchase(body.purchaseId);
+        if (!purchase) return res.status(404).json({ error: 'Cobrança não encontrada.' });
+        if (purchase.status === 'pago' && body.sessionId) {
+          store.upsertQuizSession({
+            sessionId: body.sessionId,
+            profileId: profile.id,
+            slug: profile.slug,
+            botId: profile.botId,
+            currentStep: Math.max(1, profile.quiz?.questions?.length || 1),
+            totalSteps: Math.max(1, profile.quiz?.questions?.length || 1),
+            status: 'comprou',
+          });
+        }
+        return res.json({ ok: true, purchase });
+      } catch (error) {
+        return res.status(502).json({ error: (error as Error).message });
+      }
     })
   );
 
@@ -986,6 +1242,17 @@ export function registerAdminRoutes(app: Express): void {
       })
       .optional(),
     buttons: z.array(profileButtonSchema).optional(),
+    extraAction: z
+      .object({
+        enabled: z.boolean(),
+        text: z.string().trim().max(120),
+        badge: z.string().trim().max(40).optional(),
+        target: z.enum(['quiz', 'whatsapp_chat', 'url']),
+        redirectUrl: z.string().trim().max(500).optional(),
+      })
+      .optional(),
+    quiz: z.any().optional(),
+    whatsappChat: z.any().optional(),
     active: z.boolean().optional(),
   });
 
@@ -1020,6 +1287,9 @@ export function registerAdminRoutes(app: Express): void {
         overlayGradient: parsed.data.overlayGradient || existing.overlayGradient,
         socialLinks: parsed.data.socialLinks || existing.socialLinks,
         buttons: parsed.data.buttons || existing.buttons,
+        extraAction: parsed.data.extraAction !== undefined ? parsed.data.extraAction : existing.extraAction,
+        quiz: parsed.data.quiz !== undefined ? parsed.data.quiz : existing.quiz,
+        whatsappChat: parsed.data.whatsappChat !== undefined ? parsed.data.whatsappChat : existing.whatsappChat,
         active: parsed.data.active ?? existing.active,
         id,
       });

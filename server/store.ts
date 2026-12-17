@@ -25,6 +25,7 @@ import type {
   PublicIntegrations,
   PublicPaymentGateway,
   Purchase,
+  QuizLiveSession,
   SalesMetrics,
   Settings,
   UpsellOffer,
@@ -105,6 +106,7 @@ interface Database {
   lastAutoSyncAt?: string | null;
   purchases: Purchase[];
   profiles: ModelProfile[];
+  quizSessions?: QuizLiveSession[];
   settings: Settings;
   integrations: Integrations;
   seenUpdates: number[];
@@ -157,6 +159,7 @@ function emptyDatabase(): Database {
     lastAutoSyncAt: null,
     purchases: [],
     profiles: [],
+    quizSessions: [],
     settings: defaultSettings(),
     integrations: defaultIntegrations(),
     seenUpdates: [],
@@ -1153,6 +1156,9 @@ export class Store {
             active: btn.active ?? true,
           }));
         }
+        if (input.extraAction !== undefined) existing.extraAction = input.extraAction;
+        if (input.quiz !== undefined) existing.quiz = input.quiz;
+        if (input.whatsappChat !== undefined) existing.whatsappChat = input.whatsappChat;
         if (input.active !== undefined) existing.active = input.active;
         existing.updatedAt = now;
         return clone(existing);
@@ -1182,6 +1188,9 @@ export class Store {
           order: btn.order ?? index,
           active: btn.active ?? true,
         })),
+        extraAction: input.extraAction,
+        quiz: input.quiz,
+        whatsappChat: input.whatsappChat,
         metrics: {
           views: 0,
           uniqueVisitors: 0,
@@ -1242,6 +1251,58 @@ export class Store {
       if (!profile) return null;
       profile.metrics.exits += 1;
       return clone(profile);
+    });
+  }
+
+  upsertQuizSession(input: {
+    sessionId: string;
+    profileId: string;
+    slug: string;
+    botId: string;
+    visitorLabel?: string;
+    currentStep: number;
+    totalSteps: number;
+    status: QuizLiveSession['status'];
+    answer?: { questionId: string; question: string; optionText: string; isCorrect?: boolean };
+  }): QuizLiveSession {
+    return this.transaction((db) => {
+      if (!db.quizSessions) db.quizSessions = [];
+      const now = new Date().toISOString();
+      const total = Math.max(1, input.totalSteps);
+      const progressPercent = Math.min(100, Math.round((input.currentStep / total) * 100));
+      let existing = db.quizSessions.find((s) => s.id === input.sessionId);
+      if (existing) {
+        existing.currentStep = input.currentStep;
+        existing.totalSteps = total;
+        existing.progressPercent = input.status === 'concluido' || input.status === 'no_chat' || input.status === 'comprou' ? 100 : progressPercent;
+        existing.status = input.status;
+        existing.updatedAt = now;
+        if (input.status === 'concluido' && !existing.completedAt) existing.completedAt = now;
+        if (input.answer) {
+          const idx = existing.answers.findIndex((a) => a.questionId === input.answer!.questionId);
+          if (idx >= 0) existing.answers[idx] = input.answer;
+          else existing.answers.push(input.answer);
+        }
+        return clone(existing);
+      }
+      const created: QuizLiveSession = {
+        id: input.sessionId,
+        profileId: input.profileId,
+        slug: input.slug,
+        botId: input.botId,
+        visitorLabel: input.visitorLabel || `Lead #${input.sessionId.slice(-4).toUpperCase()}`,
+        currentStep: input.currentStep,
+        totalSteps: total,
+        progressPercent: input.status === 'concluido' ? 100 : progressPercent,
+        status: input.status,
+        answers: input.answer ? [input.answer] : [],
+        startedAt: now,
+        updatedAt: now,
+        completedAt: input.status === 'concluido' ? now : null,
+      };
+      db.quizSessions.unshift(created);
+      if (db.quizSessions.length > 300) db.quizSessions.length = 300;
+      return clone(created);
     });
   }
 
@@ -1630,6 +1691,7 @@ export class Store {
       upsells: clone(this.db.upsells || []),
       purchases: clone(this.db.purchases.slice(0, 300)),
       profiles: clone(this.db.profiles || []),
+      quizSessions: clone((this.db.quizSessions || []).slice(0, 100)),
       settings: clone(this.db.settings),
       integrations: this.publicIntegrations(),
       metrics: this.buildMetrics(),

@@ -533,6 +533,7 @@ export interface AppState {
   upsells: UpsellOffer[];
   purchases: Purchase[];
   profiles: ModelProfile[];
+  quizSessions?: QuizLiveSession[];
   settings: Settings;
   integrations: PublicIntegrations;
   metrics: Metrics;
@@ -768,6 +769,102 @@ export interface ModelProfileMetrics {
 
 export type ProfileGradient = 'dark-fade' | 'smooth-black' | 'violet-glow' | 'rose-glow';
 
+export type ProfileActionTarget = 'quiz' | 'whatsapp_chat' | 'url';
+
+export interface ProfileExtraAction {
+  enabled: boolean;
+  text: string;
+  badge?: string;
+  target: ProfileActionTarget;
+  redirectUrl?: string;
+}
+
+export interface QuizOption {
+  id: string;
+  text: string;
+  isCorrect?: boolean;
+  reactionText?: string;
+  points?: number;
+}
+
+export interface QuizQuestion {
+  id: string;
+  question: string;
+  subtitle?: string;
+  imageUrl?: string;
+  options: QuizOption[];
+  order: number;
+}
+
+export interface ModelQuizConfig {
+  enabled: boolean;
+  title: string;
+  subtitle: string;
+  coverImageUrl?: string;
+  themeColor?: 'rose' | 'violet' | 'lime' | 'amber';
+  showProgressBar: boolean;
+  requireCorrectAnswers: boolean;
+  questions: QuizQuestion[];
+  completionTitle: string;
+  completionSubtitle: string;
+  whatsappButtonText: string;
+}
+
+export interface QuizLiveSession {
+  id: string;
+  profileId: string;
+  slug: string;
+  botId: string;
+  visitorLabel: string;
+  currentStep: number;
+  totalSteps: number;
+  progressPercent: number;
+  status: 'em_andamento' | 'concluido' | 'no_chat' | 'comprou';
+  answers: Array<{ questionId: string; question: string; optionText: string; isCorrect?: boolean }>;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
+export interface WhatsAppAudioPreset {
+  id: string;
+  title: string;
+  durationSec: number;
+  audioUrl?: string;
+  transcript: string;
+  triggerKeywords?: string[];
+}
+
+export interface WhatsAppMessageTemplate {
+  id: string;
+  name: string;
+  category: 'saudacao' | 'provocacao' | 'oferta' | 'audio' | 'fechamento';
+  text: string;
+  keywords: string[];
+  audioPresetId?: string | null;
+  sendPlans?: boolean;
+  active: boolean;
+}
+
+export interface WhatsAppChatConfig {
+  enabled: boolean;
+  syncFromBot: boolean;
+  displayName: string;
+  phoneNumber: string;
+  avatarUrl?: string;
+  statusText: string;
+  welcomeMessages: string[];
+  audioPresets: WhatsAppAudioPreset[];
+  spicyTemplates: WhatsAppMessageTemplate[];
+  alwaysProposePlans: boolean;
+  unlockChatPrompt: string;
+  upsellEnabled: boolean;
+  upsellId?: string | null;
+  upsellHeadline?: string;
+  upsellPriceCents?: number;
+  upsellDelaySeconds?: number;
+}
+
 export interface ModelProfile {
   id: string;
   botId: string;
@@ -782,6 +879,9 @@ export interface ModelProfile {
   overlayGradient: ProfileGradient;
   socialLinks: ProfileSocialLinks;
   buttons: ProfileButton[];
+  extraAction?: ProfileExtraAction;
+  quiz?: ModelQuizConfig;
+  whatsappChat?: WhatsAppChatConfig;
   metrics: ModelProfileMetrics;
   active: boolean;
   createdAt: string;
@@ -811,5 +911,8 @@ export interface CreateModelProfileInput {
     order?: number;
     active?: boolean;
   }>;
+  extraAction?: ProfileExtraAction;
+  quiz?: ModelQuizConfig;
+  whatsappChat?: WhatsAppChatConfig;
   active?: boolean;
 }

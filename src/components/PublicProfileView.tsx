@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ExternalLink,
+  Flame,
   Instagram,
   Link as LinkIcon,
   Loader2,
@@ -12,8 +13,11 @@ import {
   Sparkles,
   Twitter,
 } from 'lucide-react';
-import type { ModelProfile, ProfileButton } from '@shared/types';
+import type { ModelProfile, Product, ProfileButton, UpsellOffer } from '@shared/types';
 import { api } from '../lib/api';
+import { createDefaultExtraAction, createDefaultQuiz } from './ProfileQuizChatEditor';
+import { PublicSpicyQuiz } from './PublicSpicyQuiz';
+import { PublicWhatsAppChat } from './PublicWhatsAppChat';
 
 interface PublicProfileViewProps {
   slug: string;
@@ -21,6 +25,22 @@ interface PublicProfileViewProps {
 
 export function PublicProfileView({ slug }: PublicProfileViewProps) {
   const [profile, setProfile] = useState<ModelProfile | null>(null);
+  const [botInfo, setBotInfo] = useState<{ id: string; firstName: string; username: string; avatarUrl: string | null } | null>(null);
+  const [plans, setPlans] = useState<Product[]>([]);
+  const [upsell, setUpsell] = useState<UpsellOffer | null>(null);
+  const [viewMode, setViewMode] = useState<'profile' | 'quiz' | 'whatsapp'>('profile');
+  const [sessionId] = useState(() => {
+    try {
+      const key = `hubhot_sess_${slug.toLowerCase()}`;
+      const existing = sessionStorage.getItem(key);
+      if (existing) return existing;
+      const created = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      sessionStorage.setItem(key, created);
+      return created;
+    } catch {
+      return `sess_${Date.now().toString(36)}`;
+    }
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -54,6 +74,9 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
         const res = await api.getPublicProfile(slug, isUnique);
         if (cancelled) return;
         setProfile(res.profile);
+        setBotInfo(res.botInfo || null);
+        setPlans(res.plans || []);
+        setUpsell(res.upsell || null);
       } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : 'Perfil não encontrado.');
@@ -174,6 +197,45 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
       : profile.overlayGradient === 'smooth-black'
       ? '#000000'
       : '#07090e';
+
+  const extraAction = profile.extraAction || createDefaultExtraAction();
+  const activeQuiz = profile.quiz || createDefaultQuiz();
+
+  if (viewMode === 'quiz' && activeQuiz.enabled !== false) {
+    return (
+      <PublicSpicyQuiz
+        profile={profile}
+        quiz={activeQuiz}
+        sessionId={sessionId}
+        botAvatar={botInfo?.avatarUrl}
+        onBack={() => setViewMode('profile')}
+        onOpenWhatsApp={() => setViewMode('whatsapp')}
+      />
+    );
+  }
+
+  if (viewMode === 'whatsapp') {
+    return (
+      <PublicWhatsAppChat
+        profile={profile}
+        botInfo={botInfo}
+        plans={plans}
+        upsell={upsell}
+        sessionId={sessionId}
+        onBack={() => setViewMode('profile')}
+      />
+    );
+  }
+
+  const handleExtraActionClick = () => {
+    if (extraAction.target === 'whatsapp_chat') {
+      setViewMode('whatsapp');
+    } else if (extraAction.target === 'url' && extraAction.redirectUrl) {
+      window.open(extraAction.redirectUrl, '_blank', 'noopener,noreferrer');
+    } else {
+      setViewMode('quiz');
+    }
+  };
 
   return (
     <div
@@ -367,6 +429,29 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
 
         {/* Lista de Cards de Botões com Foto de Fundo Provocante e Efeitos */}
         <div className="flex-1 space-y-3.5 px-4 py-3">
+          {extraAction.enabled && (
+            <button
+              type="button"
+              onClick={handleExtraActionClick}
+              className="group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-2xl border border-rose-500/45 bg-gradient-to-r from-rose-600/25 via-pink-600/20 to-amber-500/20 p-4 text-left shadow-xl shadow-rose-500/10 transition-all hover:scale-[1.01] hover:border-rose-400 active:scale-[0.99]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500 text-white shadow-lg shadow-rose-500/30">
+                  <Flame className="h-5 w-5 fill-current" />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-extrabold text-white">{extraAction.text}</div>
+                  <div className="text-[11px] text-rose-200/80">Toque para iniciar agora</div>
+                </div>
+              </div>
+              {extraAction.badge && (
+                <span className="shrink-0 rounded-full bg-[#d4f933] px-2.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-black">
+                  {extraAction.badge}
+                </span>
+              )}
+            </button>
+          )}
+
           {profile.buttons
             .filter((btn) => btn.active)
             .sort((a, b) => a.order - b.order)
