@@ -23,7 +23,7 @@ export type DocumentRecord = Record<string, unknown>;
  * - `supabase`: uma linha JSONB via PostgREST (compatível com Vercel/serverless).
  */
 export interface DocumentDriver {
-  kind: 'file' | 'supabase' | 'vercel-kv';
+  kind: 'file' | 'supabase' | 'vercel-kv' | 'memory';
   load(): Promise<DocumentRecord | null>;
   save(doc: DocumentRecord): Promise<void>;
   describe(): string;
@@ -168,7 +168,7 @@ class SupabaseDriver implements DocumentDriver {
 }
 
 class VercelFallbackDriver implements DocumentDriver {
-  kind = 'file' as const;
+  kind = 'memory' as const;
   private file = path.join('/tmp', 'hot-state.json');
   private memDoc: DocumentRecord | null = null;
 

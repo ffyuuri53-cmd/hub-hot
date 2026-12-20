@@ -35,6 +35,7 @@ import {
   DATA_DIR,
   DEPLOY_URL,
   IS_SERVERLESS,
+  PANEL_PASSWORD,
   POLLING_ENABLED,
   PUBLIC_BASE_URL,
   STORE_FILE,
@@ -297,7 +298,7 @@ export class Store {
     }
   }
 
-  get storageKind(): 'file' | 'supabase' | 'vercel-kv' {
+  get storageKind(): 'file' | 'supabase' | 'vercel-kv' | 'memory' {
     return this.driver?.kind || 'file';
   }
 
@@ -1705,7 +1706,7 @@ export class Store {
         serverless: IS_SERVERLESS,
         pollingEnabled: POLLING_ENABLED && !IS_SERVERLESS,
         publicBaseUrl: base || PUBLIC_BASE_URL,
-        passwordProtected: Boolean(process.env.PANEL_PASSWORD),
+        passwordProtected: Boolean(PANEL_PASSWORD),
         cronProtected: Boolean(process.env.CRON_SECRET),
       },
     };

@@ -69,7 +69,51 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.secure || (req.headers['x-forwarded-proto'] || '').toString() === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+// Rate Limiter Anti-DDoS em memória (sliding window por IP com limpeza automática)
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  if (rateBuckets.size > 5_000) {
+    for (const [k, v] of rateBuckets.entries()) {
+      if (v.resetAt < now) rateBuckets.delete(k);
+    }
+  }
+  const entry = rateBuckets.get(key);
+  if (!entry || entry.resetAt < now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= maxRequests;
+}
+
+function clientIp(req: Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+app.use('/api', (req, res, next) => {
+  const ip = clientIp(req);
+  const isWebhook = req.path.startsWith('/telegram/webhook') || req.path.startsWith('/payments/webhook');
+  const isPublic = req.path.startsWith('/public/');
+  const limit = isWebhook ? 300 : isPublic ? 80 : 160;
+  const bucket = isWebhook ? `wh:${ip}` : isPublic ? `pub:${ip}` : `api:${ip}`;
+  if (!checkRateLimit(bucket, limit, 60_000)) {
+    res.setHeader('Retry-After', '60');
+    return res.status(429).json({ error: 'Muitas requisições detectadas. Aguarde 1 minuto.' });
+  }
   next();
 });
 
@@ -127,16 +171,29 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
   return res.status(401).json({ error: 'Autenticação necessária.' });
 }
 
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-function allowLogin(ip: string): boolean {
+const loginAttempts = new Map<string, { count: number; resetAt: number; blockedUntil?: number }>();
+function checkLoginRate(ip: string): { allowed: boolean; retryAfterSec?: number } {
   const now = Date.now();
   const record = loginAttempts.get(ip);
-  if (!record || record.resetAt < now) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + 10 * 60_000 });
-    return true;
+  if (record?.blockedUntil && record.blockedUntil > now) {
+    return { allowed: false, retryAfterSec: Math.ceil((record.blockedUntil - now) / 1000) };
   }
+  if (!record || record.resetAt < now) {
+    loginAttempts.set(ip, { count: 0, resetAt: now + 10 * 60_000 });
+  }
+  return { allowed: true };
+}
+function recordFailedLogin(ip: string): void {
+  const now = Date.now();
+  const record = loginAttempts.get(ip) || { count: 0, resetAt: now + 10 * 60_000 };
   record.count += 1;
-  return record.count <= 10;
+  if (record.count >= 5) {
+    record.blockedUntil = now + 15 * 60_000;
+  }
+  loginAttempts.set(ip, record);
+}
+function clearFailedLogin(ip: string): void {
+  loginAttempts.delete(ip);
 }
 
 const connectAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -175,14 +232,20 @@ app.get('/api/auth/status', (req, res) => {
 
 app.post('/api/auth/login', (req, res) => {
   if (!PANEL_PASSWORD) return res.json({ ok: true });
-  const ip = req.ip || 'unknown';
-  if (!allowLogin(ip)) {
-    return res.status(429).json({ error: 'Muitas tentativas. Aguarde 10 minutos.' });
+  const ip = clientIp(req);
+  const gate = checkLoginRate(ip);
+  if (!gate.allowed) {
+    if (gate.retryAfterSec) res.setHeader('Retry-After', String(gate.retryAfterSec));
+    return res.status(429).json({
+      error: `Muitas tentativas incorretas. Acesso bloqueado por ${Math.ceil((gate.retryAfterSec || 60) / 60)} min.`,
+    });
   }
   const password = String(req.body?.password || '');
   if (!safeEqual(password, PANEL_PASSWORD)) {
+    recordFailedLogin(ip);
     return res.status(401).json({ error: 'Senha incorreta.' });
   }
+  clearFailedLogin(ip);
   const secure = req.secure || (req.headers['x-forwarded-proto'] || '').toString() === 'https';
   res.setHeader(
     'Set-Cookie',
@@ -1198,7 +1261,7 @@ if (serveBuiltFrontend) {
   app.use((_req, res, next) => {
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'"
+      "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'"
     );
     next();
   });

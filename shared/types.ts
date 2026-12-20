@@ -513,7 +513,7 @@ export interface ServerInfo {
   now: string;
   version: string;
   storage: string;
-  storageKind: 'file' | 'supabase' | 'vercel-kv';
+  storageKind: 'file' | 'supabase' | 'vercel-kv' | 'memory';
   serverless: boolean;
   pollingEnabled: boolean;
   publicBaseUrl: string;

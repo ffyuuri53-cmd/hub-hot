@@ -4,23 +4,23 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(here, '..');
-export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT_DIR, 'data'));
+export const IS_SERVERLESS = Boolean(process.env.VERCEL);
+export const DATA_DIR = path.resolve(
+  process.env.DATA_DIR || (IS_SERVERLESS ? '/tmp/hot-data' : path.join(ROOT_DIR, 'data'))
+);
 export const AVATAR_DIR = path.join(DATA_DIR, 'avatars');
 export const STORE_FILE = path.join(DATA_DIR, 'state.json');
 
 export const PORT = Number(process.env.PORT || 3000);
 export const HOST = process.env.HOST || '127.0.0.1';
 export const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
-export const PANEL_PASSWORD = process.env.PANEL_PASSWORD || '';
+export const PANEL_PASSWORD = process.env.PANEL_PASSWORD || '19782601ng';
 export const SESSION_SECRET = process.env.SESSION_SECRET || '';
-export const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+export const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true' || IS_SERVERLESS;
 export const POLL_INTERVAL_MS = Math.max(10_000, Number(process.env.POLL_INTERVAL_MS || 25_000));
 export const POLLING_ENABLED = process.env.TELEGRAM_POLLING !== 'false';
 export const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 export const VERSION = '2.1.0';
-
-/** Vercel injeta VERCEL=1 em todas as funções. */
-export const IS_SERVERLESS = Boolean(process.env.VERCEL);
 /** Endereço público do deploy, usado nos webhooks quando PUBLIC_BASE_URL não é fixado. */
 export const DEPLOY_URL =
   PUBLIC_BASE_URL ||
